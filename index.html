@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>학생 번호 뽑기</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    background: #f4f1ea;
+    color: #2b2b2b;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 32px 16px;
+  }
+  h1 { font-size: 28px; margin-bottom: 6px; }
+  .sub { color: #777; margin-bottom: 28px; font-size: 15px; }
+
+  .stage {
+    width: 280px; height: 280px;
+    border-radius: 50%;
+    background: #fff;
+    border: 10px solid #2f5d50;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.12);
+    margin-bottom: 28px;
+    transition: transform 0.2s;
+  }
+  .stage.pop { transform: scale(1.08); }
+  #result { font-size: 130px; font-weight: 800; color: #2f5d50; line-height: 1; }
+  #result.idle { font-size: 40px; color: #bbb; font-weight: 600; }
+  #result small { font-size: 34px; font-weight: 700; margin-left: 4px; }
+
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-bottom: 18px; }
+  button {
+    font-family: inherit; font-size: 18px; font-weight: 700;
+    border: none; border-radius: 12px; padding: 14px 28px; cursor: pointer;
+    transition: background 0.15s, opacity 0.15s;
+  }
+  #drawBtn { background: #e2725b; color: #fff; font-size: 22px; padding: 16px 48px; }
+  #drawBtn:hover { background: #cf5f48; }
+  #drawBtn:disabled { opacity: 0.5; cursor: not-allowed; }
+  #resetBtn { background: #ddd6c8; color: #444; }
+  #resetBtn:hover { background: #cfc6b4; }
+
+  .option { font-size: 15px; color: #555; margin-bottom: 26px; display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .option input { width: 18px; height: 18px; cursor: pointer; }
+
+  .panel { width: 100%; max-width: 560px; background: #fff; border-radius: 16px; padding: 20px; box-shadow: 0 4px 14px rgba(0,0,0,0.06); }
+  .panel h2 { font-size: 16px; margin-bottom: 4px; }
+  .panel p { font-size: 13px; color: #888; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(10, 1fr); gap: 6px; }
+  .cell {
+    aspect-ratio: 1; border-radius: 8px; font-size: 15px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    background: #eef3f1; color: #2f5d50; cursor: pointer; user-select: none;
+    transition: background 0.15s;
+  }
+  .cell.drawn { background: #2f5d50; color: #fff; }
+  .cell.absent { background: #f1f1f1; color: #ccc; text-decoration: line-through; }
+  .cell.last { outline: 3px solid #e2725b; }
+  .legend { display: flex; gap: 14px; font-size: 13px; color: #666; margin-top: 12px; flex-wrap: wrap; }
+  .legend span::before { content: ""; display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .l-ready::before { background: #eef3f1; border: 1px solid #cfdcd7; }
+  .l-drawn::before { background: #2f5d50; }
+  .l-absent::before { background: #f1f1f1; border: 1px solid #ddd; }
+  #status { margin-top: 12px; font-size: 14px; color: #555; }
+  #history { margin-top: 6px; font-size: 14px; color: #2f5d50; font-weight: 600; word-break: keep-all; }
+</style>
+</head>
+<body>
+  <h1>🎯 학생 번호 뽑기</h1>
+  <div class="sub">1번 ~ 30번 중 한 명을 무작위로 뽑아요</div>
+
+  <div class="stage" id="stage"><div id="result" class="idle">?</div></div>
+
+  <div class="controls">
+    <button id="drawBtn">뽑기</button>
+    <button id="resetBtn">처음부터</button>
+  </div>
+
+  <label class="option">
+    <input type="checkbox" id="noRepeat" checked>
+    한 번 뽑힌 번호는 다시 뽑지 않기
+  </label>
+
+  <div class="panel">
+    <h2>번호판</h2>
+    <p>번호를 누르면 결석으로 표시되어 뽑기에서 빠져요. 다시 누르면 돌아와요.</p>
+    <div class="grid" id="grid"></div>
+    <div class="legend">
+      <span class="l-ready">뽑을 수 있음</span>
+      <span class="l-drawn">뽑힘</span>
+      <span class="l-absent">결석(제외)</span>
+    </div>
+    <div id="status"></div>
+    <div id="history"></div>
+  </div>
+
+<script>
+  const TOTAL = 30;
+  const drawn = [];          // 뽑힌 순서
+  const absent = new Set();  // 결석 번호
+  let spinning = false;
+
+  const grid = document.getElementById('grid');
+  const result = document.getElementById('result');
+  const stage = document.getElementById('stage');
+  const drawBtn = document.getElementById('drawBtn');
+  const noRepeat = document.getElementById('noRepeat');
+
+  // 공정한 난수 (브라우저 암호화 난수 사용)
+  function randInt(n) {
+    const buf = new Uint32Array(1);
+    const limit = Math.floor(0x100000000 / n) * n;
+    do { crypto.getRandomValues(buf); } while (buf[0] >= limit);
+    return buf[0] % n;
+  }
+
+  function candidates() {
+    const list = [];
+    for (let i = 1; i <= TOTAL; i++) {
+      if (absent.has(i)) continue;
+      if (noRepeat.checked && drawn.includes(i)) continue;
+      list.push(i);
+    }
+    return list;
+  }
+
+  function render() {
+    grid.innerHTML = '';
+    const last = drawn[drawn.length - 1];
+    for (let i = 1; i <= TOTAL; i++) {
+      const c = document.createElement('div');
+      c.className = 'cell';
+      if (absent.has(i)) c.classList.add('absent');
+      else if (drawn.includes(i)) c.classList.add('drawn');
+      if (i === last) c.classList.add('last');
+      c.textContent = i;
+      c.onclick = () => {
+        if (spinning) return;
+        absent.has(i) ? absent.delete(i) : absent.add(i);
+        render();
+      };
+      grid.appendChild(c);
+    }
+    const left = candidates().length;
+    document.getElementById('status').textContent =
+      `남은 후보: ${left}명` + (absent.size ? ` · 결석 ${absent.size}명` : '');
+    document.getElementById('history').textContent =
+      drawn.length ? '뽑힌 순서: ' + drawn.map(n => n + '번').join(' → ') : '';
+    drawBtn.disabled = spinning || left === 0;
+    if (left === 0 && !spinning) drawBtn.textContent = '모두 뽑았어요';
+    else if (!spinning) drawBtn.textContent = '뽑기';
+  }
+
+  function show(n, final) {
+    result.classList.remove('idle');
+    result.innerHTML = n + '<small>번</small>';
+    if (final) {
+      stage.classList.add('pop');
+      setTimeout(() => stage.classList.remove('pop'), 200);
+    }
+  }
+
+  function draw() {
+    const pool = candidates();
+    if (!pool.length || spinning) return;
+    spinning = true;
+    drawBtn.disabled = true;
+    drawBtn.textContent = '두근두근…';
+
+    const winner = pool[randInt(pool.length)];
+    let delay = 40, elapsed = 0;
+    (function tick() {
+      show(pool[randInt(pool.length)], false);
+      elapsed += delay;
+      if (elapsed < 2000) {
+        delay *= 1.08;          // 점점 느려지는 효과
+        setTimeout(tick, delay);
+      } else {
+        show(winner, true);
+        drawn.push(winner);
+        spinning = false;
+        render();
+      }
+    })();
+  }
+
+  drawBtn.onclick = draw;
+  document.getElementById('resetBtn').onclick = () => {
+    if (spinning) return;
+    drawn.length = 0;
+    absent.clear();
+    result.className = 'idle';
+    result.textContent = '?';
+    render();
+  };
+  noRepeat.onchange = render;
+  document.addEventListener('keydown', e => {
+    if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); draw(); }
+  });
+
+  render();
+</script>
+</body>
+</html>
